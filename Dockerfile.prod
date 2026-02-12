@@ -1,0 +1,89 @@
+# ============================================================
+# Dockerfile.prod - Versión Optimizada para Producción
+# ============================================================
+# Esta versión incluye optimizaciones adicionales para entornos
+# de producción: minimización de capas, sin debug, etc.
+#
+
+# ============================================================
+# ETAPA 1: DEPENDENCIES - Descargar y cachear dependencias
+# ============================================================
+FROM maven:3.9-eclipse-temurin-17-jammy AS dependencies
+
+WORKDIR /build
+
+# Copiar solo pom.xml para cachear dependencias
+COPY pom.xml .
+
+# Descargar dependencias
+RUN mvn dependency:resolve && \
+    mvn dependency:resolve-plugins
+
+# ============================================================
+# ETAPA 2: BUILD - Compilar la aplicación
+# ============================================================
+FROM maven:3.9-eclipse-temurin-17-jammy AS builder
+
+WORKDIR /build
+
+# Copiar dependencias cacheadas
+COPY --from=dependencies /root/.m2 /root/.m2
+
+# Copiar código fuente
+COPY pom.xml .
+COPY src ./src
+
+# Compilar sin tests
+RUN mvn clean package -DskipTests -q
+
+# ============================================================
+# ETAPA 3: RUNTIME - Imagen final ultraligera
+# ============================================================
+FROM eclipse-temurin:17-jre-jammy
+
+# Metadatos
+LABEL maintainer="DevOps Team"
+LABEL app="servicio-inventario"
+LABEL version="0.0.1-SNAPSHOT"
+
+# Instalación de curl (para health checks)
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends curl && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+# Configuración de JVM para contenedores
+ENV JAVA_OPTS="-XX:+UseG1GC \
+               -XX:MaxRAMPercentage=75.0 \
+               -XX:InitialRAMPercentage=35.0 \
+               -XX:+ParallelRefProcEnabled \
+               -XX:+UnlockDiagnosticVMOptions \
+               -XX:G1SummarizeRSetStatsPeriod=1"
+
+ENV APP_PORT=8080 \
+    SPRING_PROFILES_ACTIVE=prod
+
+# Crear usuario no-root
+RUN groupadd -r -g 1000 appgroup && \
+    useradd -r -u 1000 -g appgroup -d /app -s /sbin/nologin appuser && \
+    mkdir -p /app && \
+    chown -R appuser:appgroup /app
+
+WORKDIR /app
+
+# Copiar JAR desde builder con cambio de propietario
+COPY --from=builder --chown=appuser:appgroup /build/target/servicio-inventario-*.jar app.jar
+
+# Cambiar a usuario no-root
+USER appuser
+
+# Exponer puerto
+EXPOSE ${APP_PORT}
+
+# Health check avanzado
+HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
+    CMD curl -f -s http://localhost:${APP_PORT}/actuator/health || exit 1
+
+# Comando de inicio optimizado
+ENTRYPOINT ["sh", "-c"]
+CMD ["exec java ${JAVA_OPTS} -jar app.jar"]

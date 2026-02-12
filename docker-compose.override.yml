@@ -1,0 +1,28 @@
+version: '3.8'
+
+# ============================================================
+# docker-compose.override.yml
+# Configuraciones de desarrollo (sobrescribe docker-compose.yml)
+# ============================================================
+
+services:
+  servicio-inventario:
+    build:
+      context: .
+      dockerfile: Dockerfile  # Dev
+      args:
+        - BUILD_DATE=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+        - VCS_REF=$(git rev-parse --short HEAD)
+    environment:
+      JAVA_OPTS: "-XX:+UseG1GC -XX:MaxRAMPercentage=75.0 -XX:InitialRAMPercentage=35.0 -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=5005"
+      SPRING_PROFILES_ACTIVE: "dev"
+      LOG_LEVEL: "DEBUG"
+    ports:
+      - "5005:5005"  # Debug port
+    volumes:
+      - ./src:/app/src  # Hot reload
+      - ./logs:/app/logs
+
+networks:
+  inventario-network:
+    driver: bridge
